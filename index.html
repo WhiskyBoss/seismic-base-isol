@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>隔震支承模擬 Base Isolation</title>
+<style>
+:root{--bg:#10141c;--card:#1a2130;--card2:#232d42;--ink:#eef2f9;--mut:#a7b4c9;--acc:#fbbf24;--acc2:#38bdf8;--bad:#f87171;--ok:#4ade80;--line:#33415c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;line-height:1.55}
+header{padding:22px 16px 6px;max-width:1060px;margin:auto}h1{margin:0;font-size:1.65rem}h1 span{color:var(--acc);font-size:1rem;display:block;letter-spacing:.12em}
+.sub{color:var(--mut);margin:.4rem 0 0}main{max-width:1060px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+label{font-size:.86rem;color:var(--mut);display:block;margin-bottom:10px}label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}select{width:100%;padding:8px;border-radius:8px;background:var(--card2);color:var(--ink);border:1px solid var(--line)}
+canvas{width:100%;height:auto;display:block;background:#131a28;border-radius:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.stat{background:var(--card2);border-radius:10px;padding:10px}.stat .v{font-size:1.25rem;font-weight:700;font-variant-numeric:tabular-nums}.stat .k{font-size:.78rem;color:var(--mut)}
+button{background:var(--acc);border:0;color:#1c1405;font-weight:700;padding:9px 16px;border-radius:9px;cursor:pointer;font-size:.95rem}
+button.ghost{background:var(--card2);color:var(--ink);border:1px solid var(--line)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.legend{font-size:.82rem;color:var(--mut)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px 0 10px}
+footer{max-width:1060px;margin:auto;padding:0 16px 34px;color:var(--mut);font-size:.82rem}
+code{color:var(--acc2)}h2{font-size:1.05rem;margin:.2rem 0 .7rem}
+.verdict{border-left:5px solid var(--ok);padding:10px 14px;background:var(--card2);border-radius:8px}
+@media(min-width:820px){.cols{display:grid;grid-template-columns:330px 1fr;gap:14px;align-items:start}}
+</style>
+</head>
+<body>
+<header>
+<h1>隔震支承模擬<span>BASE ISOLATION · LEAD-RUBBER BEARING</span></h1>
+<p class="sub">鉛芯橡膠支承（LRB）Bouc–Wen 非線性遲滯模型，置於二自由度結構（隔震層＋上部結構）之下，以 Newmark-β 平均加速度法逐步積分，與固定基礎反應對比。</p>
+</header>
+<main>
+<div class="cols">
+<section class="card"><h2>地震與支承參數</h2>
+<label>地震動型態<select id="gmtype">
+<option value="far" selected>遠場型（寬頻、長持時）</option>
+<option value="near">近斷層型（含速度脈衝）</option>
+<option value="soft">軟弱地盤（長週期卓越）</option></select></label>
+<label>地表最大加速度 PGA <b id="v-pga"></b><input type="range" id="pga" min="0.05" max="0.8" step="0.05" value="0.4"></label>
+<label>上部結構週期 T<sub>s</sub> <b id="v-ts"></b><input type="range" id="ts" min="0.3" max="1.6" step="0.05" value="0.8"></label>
+<label>隔震後降伏週期 T<sub>d</sub> <b id="v-td"></b><input type="range" id="td" min="1.8" max="4.5" step="0.1" value="2.6"></label>
+<label>支承降伏強度 Q<sub>d</sub>/W <b id="v-qw"></b><input type="range" id="qw" min="0.02" max="0.16" step="0.01" value="0.06"></label>
+<label>降伏位移 D<sub>y</sub> <b id="v-dy"></b><input type="range" id="dy" min="5" max="60" step="5" value="25"></label>
+<label>上部結構阻尼比 <b id="v-zeta"></b><input type="range" id="zeta" min="0.01" max="0.1" step="0.01" value="0.05"></label>
+<label>隨機種子 <b id="v-seed"></b><input type="range" id="seed" min="1" max="99" step="1" value="7"></label>
+<div class="row">
+<button id="play">▶ 播放反應</button>
+<button class="ghost" data-preset="hospital">醫院（強隔震）</button>
+<button class="ghost" data-preset="stiff">支承太硬</button>
+<button class="ghost" data-preset="weak">支承太弱</button>
+</div>
+<p class="legend" style="margin-top:10px">Q<sub>d</sub> 越大：位移越小但傳入上部結構的加速度越大；T<sub>d</sub> 越長：隔震效果越好但支承位移需求越大，需預留隔震溝寬度。</p>
+</section>
+<div style="display:grid;gap:14px">
+<section class="card"><h2>結構側移示意（播放中）</h2>
+<canvas id="scene" width="880" height="300"></canvas>
+<p class="legend"><span class="dot" style="background:#fbbf24"></span>隔震結構<span class="dot" style="background:#f87171"></span>固定基礎（同上部結構）· 位移放大顯示</p>
+</section>
+<section class="card"><h2>屋頂絕對加速度歷程</h2>
+<canvas id="accel" width="880" height="260"></canvas>
+<p class="legend"><span class="dot" style="background:#fbbf24"></span>隔震<span class="dot" style="background:#f87171"></span>固定基礎<span class="dot" style="background:#64748b"></span>地表加速度</p>
+</section>
+</div>
+</div>
+<section class="card"><h2>支承遲滯迴圈（力–位移）</h2>
+<canvas id="hyst" width="880" height="320"></canvas>
+<p class="legend">迴圈面積即鉛芯降伏耗散的能量。初始剛度由 Q<sub>d</sub>/D<sub>y</sub> 決定，降伏後剛度由橡膠剪力模數（T<sub>d</sub>）決定。</p>
+</section>
+<section class="stats" id="stats"></section>
+<div class="verdict" id="verdict"></div>
+<section class="card"><h2>模型說明</h2>
+<p>支承力採 Bouc–Wen 模型：<code>F = k<sub>d</sub>·u + Q<sub>d</sub>·z</code>，遲滯變數 <code>ż = (u̇/D<sub>y</sub>)·[1 − |z|<sup>n</sup>(β·sgn(u̇z) + γ)]</code>，取 n=2、β=γ=0.5，使 |z|≤1 且迴圈形狀接近雙線性。k<sub>d</sub> 由降伏後週期 T<sub>d</sub> 反推：<code>k<sub>d</sub> = M(2π/T<sub>d</sub>)²</code>。</p>
+<p>運動方程式為二自由度（隔震層質量＋上部結構質量，質量比 0.15:1），相對地表座標，以 Newmark-β（β=1/4、γ=1/2，無條件穩定）逐步積分；每步以 Newton 迭代求解非線性殘差，z 以隱式 Euler 同步更新。固定基礎對照組為同週期、同阻尼的單自由度線性系統。</p>
+<p>合成地震動為包絡調制（上升—持平—衰減）之多頻率正弦疊加，頻譜依型態調整（近斷層另加速度脈衝的微分），並正規化至指定 PGA。真實設計需以場址反應譜選波／造波，並檢核支承位移、隔震溝、殘餘位移與上部結構層間變位，本頁僅供教學理解。</p>
+</section>
+</main>
+<footer>免責聲明：本網站為非營利教育用途之教學模型，地震動為合成示意、參數經簡化，非工程設計依據，不得用於隔震設計、耐震評估或安全判斷；實際工程應依耐震設計規範與專業技師判斷。</footer>
+<script>
+(function(){
+'use strict';
+var G=9.81;
+function mulberry(seed){var a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+/* Synthetic ground motion: envelope-modulated sum of sinusoids, scaled to PGA (in g). */
+function groundMotion(opts){
+  opts=opts||{};
+  var seed=opts.seed==null?7:opts.seed,pga=opts.pga==null?0.4:opts.pga,
+      type=opts.type||'far',dur=opts.dur||30,dt=opts.dt||0.005;
+  var rnd=mulberry(seed*1000+17);
+  var n=Math.round(dur/dt)+1,ag=new Float64Array(n);
+  var comps=[],NC=60;
+  var fLo=type==='soft'?0.15:0.3,fHi=type==='near'?8:6;
+  for(var i=0;i<NC;i++){
+    var f=fLo*Math.pow(fHi/fLo,rnd());
+    // spectral shape: peak near f0, roll off both sides (Kanai-Tajimi flavour)
+    var f0=type==='soft'?0.75:(type==='near'?1.2:1.8);
+    var amp=1/Math.sqrt(1+Math.pow(f/f0,2))* (f<f0?Math.pow(f/f0,1.3):1);
+    comps.push({f:f,amp:amp,ph:rnd()*2*Math.PI});
+  }
+  var tRise=type==='near'?2:4,tFlat=type==='near'?6:14;
+  function env(t){
+    if(t<tRise)return Math.pow(t/tRise,1.5);
+    if(t<tFlat)return 1;
+    return Math.exp(-(t-tFlat)/(dur*0.22));
+  }
+  for(i=0;i<n;i++){
+    var t=i*dt,sum=0;
+    for(var j=0;j<NC;j++)sum+=comps[j].amp*Math.sin(2*Math.PI*comps[j].f*t+comps[j].ph);
+    ag[i]=env(t)*sum;
+    if(type==='near'){
+      // derivative of a one-sided velocity pulse (period Tp~1.4s) starting at 3s
+      var Tp=1.4,tp=t-3;
+      if(tp>0&&tp<Tp)ag[i]+=2.2*(2*Math.PI/Tp)*Math.cos(2*Math.PI*tp/Tp)*0.28;
+    }
+  }
+  var peak=0;for(i=0;i<n;i++)peak=Math.max(peak,Math.abs(ag[i]));
+  var scale=peak>0?pga*G/peak:0;
+  for(i=0;i<n;i++)ag[i]*=scale;
+  return {ag:ag,dt:dt,dur:dur,pga:pga};
+}
+/* Bouc-Wen hysteretic variable, implicit-Euler step solved by fixed-point/Newton. */
+var BW={n:2,beta:0.5,gamma:0.5};
+function boucWenRate(z,vel,Dy){
+  return (vel/Dy)*(1-Math.pow(Math.abs(z),BW.n)*(BW.beta*Math.sign(vel*z)+BW.gamma));
+}
+function boucWenStep(z,vel,Dy,dt){
+  // solve z1 = z + dt*rate(z1,vel) by Newton (analytic derivative)
+  var z1=z+dt*boucWenRate(z,vel,Dy);
+  for(var k=0;k<10;k++){
+    var f=z1-z-dt*boucWenRate(z1,vel,Dy);
+    var drate=-(vel/Dy)*BW.n*Math.pow(Math.abs(z1),BW.n-1)*Math.sign(z1)*
+      (BW.beta*Math.sign(vel*z1)+BW.gamma);
+    var dz=f/(1-dt*drate);z1-=dz;
+    if(Math.abs(dz)<1e-13)break;
+  }
+  return z1;
+}
+var DEFAULTS={pga:0.4,ts:0.8,td:2.6,qw:0.06,dy:25,zeta:0.05,seed:7,gmtype:'far',dur:30,dt:0.005};
+function simulate(p){
+  p=Object.assign({},DEFAULTS,p||{});
+  var gm=groundMotion({seed:p.seed,pga:p.pga,type:p.gmtype,dur:p.dur,dt:p.dt});
+  var ag=gm.ag,dt=gm.dt,n=ag.length;
+  var ms=1.0,mb=0.15,M=ms+mb,W=M*G;
+  var ws=2*Math.PI/p.ts,ks=ms*ws*ws,cs=2*p.zeta*ms*ws;
+  var kd=M*Math.pow(2*Math.PI/p.td,2);
+  var Qd=p.qw*W,Dy=p.dy/1000;
+  var cb=2*0.02*Math.sqrt(kd*M); // small viscous in bearing
+  // state: u=[u_base,u_roof] rel. ground, v, a, z
+  var u=[0,0],v=[0,0],a=[-ag[0],-ag[0]],z=0;
+  var beta=0.25,gamma=0.5;
+  var a1=1/(beta*dt*dt),a2=1/(beta*dt),a3=1/(2*beta)-1;
+  var hist={t:[],ub:[],drift:[],accIso:[],accFix:[],force:[],ag:[],uf:[]};
+  var peakUb=0,peakDrift=0,peakAccIso=0,peakShear=0,energy=0,prevUb=0,prevFh=0;
+  // fixed-base SDOF (mass ms, same ks, cs)
+  var uf=0,vf=0,af=-ag[0],peakAccFix=0,peakUf=0;
+  function record(i){
+    var F=kd*u[0]+Qd*z;
+    hist.t.push(i*dt);hist.ub.push(u[0]);hist.drift.push(u[1]-u[0]);
+    hist.accIso.push(a[1]+ag[i]);hist.accFix.push(af+ag[i]);
+    hist.force.push(F/W);hist.ag.push(ag[i]);hist.uf.push(uf);
+  }
+  record(0);
+  for(var i=1;i<n;i++){
+    // --- isolated 2DOF, Newton on u ---
+    var un=u.slice(),zNew=z;
+    for(var it=0;it<20;it++){
+      var an=[a1*(un[0]-u[0])-a2*v[0]-a3*a[0],a1*(un[1]-u[1])-a2*v[1]-a3*a[1]];
+      var vn=[v[0]+dt*((1-gamma)*a[0]+gamma*an[0]),v[1]+dt*((1-gamma)*a[1]+gamma*an[1])];
+      zNew=boucWenStep(z,vn[0],Dy,dt);
+      var Fiso=kd*un[0]+Qd*zNew+cb*vn[0];
+      var Fs=ks*(un[1]-un[0])+cs*(vn[1]-vn[0]);
+      var R=[mb*an[0]+Fiso-Fs+mb*ag[i],ms*an[1]+Fs+ms*ag[i]];
+      if(Math.abs(R[0])+Math.abs(R[1])<1e-10)break;
+      // tangent: dFiso/du0 approx kd + (Qd/Dy)*max(0,1-|z|^n) + cb*gamma/(beta*dt)
+      var kt=kd+(Qd/Dy)*Math.max(0,1-Math.pow(Math.abs(zNew),BW.n))+cb*gamma/(beta*dt);
+      var kst=ks+cs*gamma/(beta*dt);
+      var J00=mb*a1+kt+kst,J01=-kst,J10=-kst,J11=ms*a1+kst;
+      var det=J00*J11-J01*J10;
+      var du0=-( J11*R[0]-J01*R[1])/det;
+      var du1=-(-J10*R[0]+J00*R[1])/det;
+      un[0]+=du0;un[1]+=du1;
+      if(Math.abs(du0)+Math.abs(du1)<1e-12)break;
+    }
+    var an2=[a1*(un[0]-u[0])-a2*v[0]-a3*a[0],a1*(un[1]-u[1])-a2*v[1]-a3*a[1]];
+    var vn2=[v[0]+dt*((1-gamma)*a[0]+gamma*an2[0]),v[1]+dt*((1-gamma)*a[1]+gamma*an2[1])];
+    z=boucWenStep(z,vn2[0],Dy,dt);
+    // hysteretic energy increment (trapezoid on Qd*z vs ub)
+    var Fh=Qd*z;
+    energy+=0.5*(Fh+prevFh)*(un[0]-prevUb);
+    prevUb=un[0];prevFh=Fh;
+    u=un;v=vn2;a=an2;
+    // --- fixed-base linear SDOF, Newmark ---
+    var kHat=ks+ms*a1+cs*gamma/(beta*dt);
+    var dP=-ms*(ag[i]-ag[i-1])+(ms*a2+cs*gamma/beta)*vf+(ms*(a3+1)+cs*dt*(gamma/(2*beta)-1))*af;
+    var duf=dP/kHat;
+    var dvf=gamma/(beta*dt)*duf-gamma/beta*vf+dt*(1-gamma/(2*beta))*af;
+    var daf=a1*duf-a2*vf-(a3+1)*af;
+    uf+=duf;vf+=dvf;af+=daf;
+    peakUb=Math.max(peakUb,Math.abs(u[0]));
+    peakDrift=Math.max(peakDrift,Math.abs(u[1]-u[0]));
+    peakAccIso=Math.max(peakAccIso,Math.abs(a[1]+ag[i]));
+    peakAccFix=Math.max(peakAccFix,Math.abs(af+ag[i]));
+    peakUf=Math.max(peakUf,Math.abs(uf));
+    peakShear=Math.max(peakShear,Math.abs(kd*u[0]+Qd*z)/W);
+    if(i%2===0||i===n-1)record(i);
+  }
+  return {params:p,hist:hist,kd:kd,Qd:Qd,Dy:Dy,W:W,
+    peakUb:peakUb,peakDrift:peakDrift,peakAccIso:peakAccIso,peakAccFix:peakAccFix,
+    peakUf:peakUf,peakShear:peakShear,energy:energy,residual:u[0],
+    reduction:peakAccFix>0?1-peakAccIso/peakAccFix:0,
+    keff:kd+Qd/Math.max(peakUb,Dy),
+    teff:2*Math.PI*Math.sqrt(M/(kd+Qd/Math.max(peakUb,Dy)))};
+}
+/* Linear SDOF helper (for verification): free/forced vibration via Newmark. */
+function sdof(opts){
+  var T=opts.T,zeta=opts.zeta||0,dt=opts.dt||0.001,dur=opts.dur||5;
+  var w=2*Math.PI/T,m=1,k=w*w,c=2*zeta*w;
+  var u=opts.u0||0,v=opts.v0||0;
+  var agFn=opts.ag||function(){return 0;};
+  var a=-agFn(0)-c*v-k*u;
+  var beta=0.25,gamma=0.5,a1=1/(beta*dt*dt),a2=1/(beta*dt),a3=1/(2*beta)-1;
+  var ts=[0],us=[u];
+  var n=Math.round(dur/dt);
+  for(var i=1;i<=n;i++){
+    var kHat=k+m*a1+c*gamma/(beta*dt);
+    var dP=-m*(agFn(i*dt)-agFn((i-1)*dt))+(m*a2+c*gamma/beta)*v+(m*(a3+1)+c*dt*(gamma/(2*beta)-1))*a;
+    var du=dP/kHat;
+    var dv=gamma/(beta*dt)*du-gamma/beta*v+dt*(1-gamma/(2*beta))*a;
+    var da=a1*du-a2*v-(a3+1)*a;
+    u+=du;v+=dv;a+=da;ts.push(i*dt);us.push(u);
+  }
+  return {t:ts,u:us};
+}
+window.__app={simulate:simulate,groundMotion:groundMotion,boucWenStep:boucWenStep,
+  boucWenRate:boucWenRate,sdof:sdof,DEFAULTS:DEFAULTS,G:G};
+
+/* ---------- UI ---------- */
+var $=function(id){return document.getElementById(id);};
+var FIELDS=[['pga',' g',2],['ts',' s',2],['td',' s',1],['qw','',2],['dy',' mm',0],['zeta','',2],['seed','',0]];
+var result=null,playing=false,frame=0,timer=null;
+function readParams(){
+  var p={gmtype:$('gmtype').value};
+  FIELDS.forEach(function(f){p[f[0]]=parseFloat($(f[0]).value);});
+  return p;
+}
+function fmt(v,d){return Number(v).toFixed(d);}
+function axes(ctx,W,H,pad,yMax,yLabel){
+  ctx.strokeStyle='#33415c';ctx.fillStyle='#a7b4c9';ctx.font='12px system-ui';ctx.lineWidth=1;
+  [-1,-0.5,0,0.5,1].forEach(function(fr){
+    var y=pad.t+(H-pad.t-pad.b)*(0.5-fr/2);
+    ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(W-pad.r,y);ctx.stroke();
+    ctx.fillText(fmt(fr*yMax,Math.abs(yMax)<2?2:0),6,y+4);
+  });
+  ctx.fillText(yLabel,pad.l,14);
+}
+function drawAccel(){
+  var cv=$('accel');if(!cv||!cv.getContext)return;var ctx=cv.getContext('2d');if(!ctx)return;
+  var W=cv.width,H=cv.height,pad={l:52,r:14,t:22,b:26};
+  ctx.clearRect(0,0,W,H);
+  var h=result.hist,tMax=h.t[h.t.length-1];
+  var yMax=0.1;h.accFix.forEach(function(v){yMax=Math.max(yMax,Math.abs(v)/G);});
+  yMax=Math.ceil(yMax*5)/5;
+  axes(ctx,W,H,pad,yMax,'加速度 (g)');
+  function X(t){return pad.l+(W-pad.l-pad.r)*t/tMax;}
+  function Y(v){return pad.t+(H-pad.t-pad.b)*(0.5-v/(2*yMax));}
+  for(var s=0;s<=tMax;s+=5) {ctx.fillStyle='#a7b4c9';ctx.fillText(s+'s',X(s)-6,H-8);}
+  function line(arr,color,width,scale){
+    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();
+    arr.forEach(function(v,i){var x=X(h.t[i]),y=Y(v*scale);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+    ctx.stroke();
+  }
+  line(h.ag,'#64748b',1,1/G);line(h.accFix,'#f87171',1.4,1/G);line(h.accIso,'#fbbf24',2,1/G);
+}
+function drawHyst(upto){
+  var cv=$('hyst');if(!cv||!cv.getContext)return;var ctx=cv.getContext('2d');if(!ctx)return;
+  var W=cv.width,H=cv.height,pad={l:56,r:16,t:22,b:34};
+  ctx.clearRect(0,0,W,H);
+  var h=result.hist;
+  var xMax=Math.max(0.05,result.peakUb*1.15)*1000; // mm
+  var yMax=Math.max(0.05,result.peakShear*1.2);
+  axes(ctx,W,H,pad,yMax,'支承力 F/W');
+  function X(mm){return pad.l+(W-pad.l-pad.r)*(0.5+mm/(2*xMax));}
+  function Y(v){return pad.t+(H-pad.t-pad.b)*(0.5-v/(2*yMax));}
+  ctx.fillStyle='#a7b4c9';
+  [-1,-0.5,0,0.5,1].forEach(function(fr){ctx.fillText(Math.round(fr*xMax)+'',X(fr*xMax)-12,H-14);});
+  ctx.fillText('支承位移 (mm)',W/2-40,H-2);
+  ctx.strokeStyle='#33415c';ctx.beginPath();ctx.moveTo(X(0),pad.t);ctx.lineTo(X(0),H-pad.b);ctx.stroke();
+  var m=upto==null?h.ub.length:Math.min(upto,h.ub.length);
+  ctx.strokeStyle='rgba(251,191,36,.85)';ctx.lineWidth=1.6;ctx.beginPath();
+  for(var i=0;i<m;i++){var x=X(h.ub[i]*1000),y=Y(h.force[i]);i?ctx.lineTo(x,y):ctx.moveTo(x,y);}
+  ctx.stroke();
+  if(m>0){ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(X(h.ub[m-1]*1000),Y(h.force[m-1]),4,0,7);ctx.fill();}
+}
+function drawScene(idx){
+  var cv=$('scene');if(!cv||!cv.getContext)return;var ctx=cv.getContext('2d');if(!ctx)return;
+  var W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  var h=result.hist,i=Math.min(idx,h.t.length-1);
+  var groundY=H-46;
+  ctx.strokeStyle='#64748b';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,groundY);ctx.lineTo(W,groundY);ctx.stroke();
+  for(var x=8;x<W;x+=26){ctx.beginPath();ctx.moveTo(x,groundY);ctx.lineTo(x-10,groundY+12);ctx.stroke();}
+  var scale=900; // px per metre of displacement (exaggerated)
+  function building(cx,baseOff,drift,color,label){
+    var bw=150,bh=150,baseY=groundY-26;
+    var bx=cx+baseOff*scale,tx=cx+(baseOff+drift)*scale;
+    // isolator
+    ctx.fillStyle='#475569';ctx.fillRect(cx-70,groundY-8,140,8);
+    ctx.strokeStyle=color;ctx.lineWidth=3;
+    [-55,0,55].forEach(function(off){
+      ctx.beginPath();
+      ctx.moveTo(cx+off,groundY-8);ctx.lineTo(bx+off,baseY);ctx.stroke();
+      ctx.fillStyle=color;ctx.fillRect(bx+off-13,baseY-6,26,7);
+    });
+    // frame: 3 storeys leaning by drift
+    ctx.lineWidth=4;ctx.strokeStyle=color;
+    for(var sIdx=0;sIdx<=3;sIdx++){
+      var fr=sIdx/3,y=baseY-bh*fr,ox=bx+(tx-bx)*fr;
+      ctx.beginPath();ctx.moveTo(ox-bw/2,y);ctx.lineTo(ox+bw/2,y);ctx.stroke();
+      if(sIdx<3){
+        var fr2=(sIdx+1)/3,y2=baseY-bh*fr2,ox2=bx+(tx-bx)*fr2;
+        ctx.beginPath();ctx.moveTo(ox-bw/2,y);ctx.lineTo(ox2-bw/2,y2);
+        ctx.moveTo(ox+bw/2,y);ctx.lineTo(ox2+bw/2,y2);ctx.stroke();
+      }
+    }
+    ctx.fillStyle='#a7b4c9';ctx.font='13px system-ui';ctx.fillText(label,cx-52,groundY+30);
+  }
+  building(W*0.27,h.ub[i],h.drift[i],'#fbbf24','隔震結構');
+  building(W*0.73,0,h.uf[i],'#f87171','固定基礎');
+  ctx.fillStyle='#eef2f9';ctx.font='14px system-ui';
+  ctx.fillText('t = '+fmt(h.t[i],1)+' s　支承位移 '+fmt(h.ub[i]*1000,0)+' mm　層間變位 '+fmt(h.drift[i]*1000,0)+' mm',18,24);
+}
+function render(){
+  var p=readParams();
+  FIELDS.forEach(function(f){$('v-'+f[0]).textContent=fmt(p[f[0]],f[2])+f[1];});
+  result=simulate(p);frame=0;
+  drawAccel();drawHyst();drawScene(0);
+  var r=result;
+  var stats=[
+    ['支承最大位移',fmt(r.peakUb*1000,0)+' mm','隔震溝需大於此值'],
+    ['上部結構層間變位',fmt(r.peakDrift*1000,0)+' mm','固定基礎位移 '+fmt(r.peakUf*1000,0)+' mm'],
+    ['屋頂加速度（隔震）',fmt(r.peakAccIso/G,2)+' g',''],
+    ['屋頂加速度（固定）',fmt(r.peakAccFix/G,2)+' g','降低 '+fmt(r.reduction*100,0)+'%'],
+    ['最大基底剪力',fmt(r.peakShear,3)+' W','支承傳力上限'],
+    ['等效週期 T<sub>eff</sub>',fmt(r.teff,2)+' s','於最大位移處割線剛度'],
+    ['遲滯耗能',fmt(r.energy,3)+' W·m','迴圈面積累計（單位質量正規化）'],
+    ['殘餘位移',fmt(r.residual*1000,0)+' mm','震後支承偏移']
+  ];
+  $('stats').innerHTML=stats.map(function(s){
+    return '<div class="stat"><div class="k">'+s[0]+'</div><div class="v">'+s[1]+'</div><div class="k">'+s[2]+'</div></div>';
+  }).join('');
+  var v=$('verdict'),msg;
+  if(r.reduction>0.5&&r.peakUb<0.45)msg='🟢 隔震效果顯著：屋頂加速度降低 '+fmt(r.reduction*100,0)+'%，代價是支承需容許 '+fmt(r.peakUb*1000,0)+' mm 位移（隔震溝、管線柔性接頭需配合）。';
+  else if(r.peakUb>=0.45)msg='🟠 支承位移需求過大（'+fmt(r.peakUb*1000,0)+' mm）：提高 Q<sub>d</sub>/W 或縮短 T<sub>d</sub> 可抑制位移，但會犧牲加速度降低效果，需在兩者間取捨並檢核支承穩定性。';
+  else if(r.reduction<0.2)msg='🔴 隔震效果有限（僅降低 '+fmt(r.reduction*100,0)+'%）：支承可能太硬或降伏強度太高，地震力幾乎直接傳入上部結構；試著降低 Q<sub>d</sub>/W 或拉長 T<sub>d</sub>。';
+  else msg='🟡 中等隔震效果：屋頂加速度降低 '+fmt(r.reduction*100,0)+'%，支承位移 '+fmt(r.peakUb*1000,0)+' mm。調整 Q<sub>d</sub>/W 與 T<sub>d</sub> 觀察位移—加速度的取捨曲線。';
+  v.innerHTML=msg;
+}
+FIELDS.forEach(function(f){$(f[0]).addEventListener('input',render);});
+$('gmtype').addEventListener('change',render);
+var PRESETS={
+  hospital:{pga:0.5,ts:0.6,td:3.2,qw:0.05,dy:20,gmtype:'far'},
+  stiff:{pga:0.4,ts:0.8,td:1.9,qw:0.14,dy:10,gmtype:'far'},
+  weak:{pga:0.55,ts:0.8,td:4.2,qw:0.03,dy:35,gmtype:'near'}
+};
+document.querySelectorAll('[data-preset]').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    var pr=PRESETS[btn.getAttribute('data-preset')];
+    Object.keys(pr).forEach(function(k){if($(k))$(k).value=pr[k];});
+    render();
+  });
+});
+$('play').addEventListener('click',function(){
+  playing=!playing;this.textContent=playing?'⏸ 暫停':'▶ 播放反應';
+  if(playing){
+    timer=setInterval(function(){
+      frame+=6;
+      if(frame>=result.hist.t.length)frame=0;
+      drawScene(frame);drawHyst(frame);
+    },50);
+  }else clearInterval(timer);
+});
+render();
+})();
+</script>
+</body>
+</html>
